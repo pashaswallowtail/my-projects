@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Favicon Grid</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+body{background:#f3f4f6;padding:24px}
+.container{max-width:1100px;margin:0 auto}
+h1{text-align:center;margin-bottom:28px;color:#222}
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(130px,1fr));
+  gap:18px;
+}
+.item{
+  background:#fff;
+  border-radius:16px;
+  padding:16px;
+  text-align:center;
+  text-decoration:none;
+  color:#222;
+  transition:transform .2s ease,box-shadow .2s ease;
+}
+.item:hover{
+  transform:translateY(-4px);
+  box-shadow:0 8px 20px rgba(0,0,0,.12);
+}
+.icon{
+  width:72px;
+  height:72px;
+  object-fit:contain;
+  margin-bottom:10px;
+  display:block;
+  margin-left:auto;
+  margin-right:auto;
+}
+.icon-fallback{
+  width:72px;height:72px;line-height:72px;
+  margin:0 auto 10px;
+  border-radius:16px;
+  background:#e8eefc;color:#2563eb;
+  font-size:34px;font-weight:700;text-align:center;
+}
+.name{font-size:14px}
+
+.admin-wrap{
+  display:none;
+  background:#ffffff;
+  border-radius:16px;
+  padding:20px;
+  margin-bottom:24px;
+}
+.admin-wrap.active{display:block}
+input{
+  width:100%;
+  padding:10px;
+  border:1px solid #ddd;
+  border-radius:10px;
+  font-size:16px;
+  margin:6px 0;
+}
+button{
+  padding:8px 14px;
+  border:none;
+  border-radius:10px;
+  cursor:pointer;
+  margin:3px;
+}
+.btn-save{background:#2563eb;color:#fff}
+.btn-danger{background:#ef4444;color:#fff}
+.btn-secondary{background:#e5e7eb}
+.link-row{
+  display:flex;
+  gap:8px;
+  align-items:center;
+  padding:8px 0;
+  border-bottom:1px solid #eee;
+}
+.status{font-size:13px;color:#444;margin:8px 0;text-align:center}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Links</h1>
+  <div class="status" id="status">ready</div>
+
+  <div class="admin-wrap" id="adminPanel">
+    <h3>Manage Links · #admin-Baobao</h3>
+    <input id="siteName" placeholder="Site name">
+    <input id="siteUrl" placeholder="https://example.com">
+    <div>
+      <button class="btn-save" id="saveBtn">Save &amp; Push</button>
+      <button class="btn-secondary" id="clearBtn">Clear</button>
+    </div>
+    <div id="linkList"></div>
+  </div>
+
+  <div class="grid" id="linkGrid">
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+var STORE = "faviconGridLinks";
+var TOPIC = "linkgrid-baobao-927461";
+var NTFY  = "https://ntfy.sh";
+var HASH  = "#admin-Baobao";
+
+var DEFAULTS = [
+  {name:"GitHub",url:"https://github.com"},
+  {name:"CodePen",url:"https://codepen.io"},
+  {name:"Instagram",url:"https://instagram.com"},
+  {name:"Pinterest",url:"https://pinterest.com"},
+  {name:"Tumblr",url:"https://tumblr.com"}
+];
+
+var gridEl   = document.getElementById("linkGrid");
+var statusEl = document.getElementById("status");
+var panelEl  = document.getElementById("adminPanel");
+var listEl   = document.getElementById("linkList");
+var nameEl   = document.getElementById("siteName");
+var urlEl    = document.getElementById("siteUrl");
+var saveEl   = document.getElementById("saveBtn");
+var clearEl  = document.getElementById("clearBtn");
+
+function setStatus(t){ statusEl.textContent = t; }
+
+/* ---------- 本地存储：任何异常都不能打断渲染 ---------- */
+function storeGet(){
+  try{
+    var raw = localStorage.getItem(STORE);
+    if(!raw) return null;
+    var d = JSON.parse(raw);
+    return Object.prototype.toString.call(d) === "[object Array]" ? d : null;
+  }catch(e){ return null; }
+}
+function storeSet(v){
+  try{ localStorage.setItem(STORE, JSON.stringify(v)); }catch(e){}
+}
+
+var links = storeGet();
+if(!links || !links.length) links = DEFAULTS.slice();
+
+/* ---------- 工具 ---------- */
+function normalizeUrl(u){
+  u = String(u == null ? "" : u).trim();
+  if(!u) return "";
+  if(!/^[a-z][a-z0-9+.\-]*:\/\//i.test(u)) u = "https://" + u.replace(/^\/+/, "");
+  return u;
+}
+function hostOf(u){
+  try{ return new URL(u).hostname; }catch(e){ return ""; }
+}
+
+/* favicon 多源兜底：按清晰度从高到低依次尝试，全失败才显示首字母 */
+var FAVICON_SOURCES = [
+  function(d){ return "https://" + d + "/apple-touch-icon.png"; },
+  function(d){ return "https://favicon.im/" + d + "?larger=true"; },
+  function(d){ return "https://api.iowen.cn/favicon/" + d + ".png"; },
+  function(d){ return "https://www.google.com/s2/favicons?domain=" + encodeURIComponent(d) + "&sz=128"; },
+  function(d){ return "https://" + d + "/favicon.ico"; }
+];
+
+function buildIcon(domain, name){
+  var img = document.createElement("img");
+  img.className = "icon";
+  img.alt = name || domain;
+  img.decoding = "async";
+  img.referrerPolicy = "no-referrer";
+
+  var i = 0, dead = false, timer = null;
+
+  function letterFallback(){
+    if(dead) return;
+    dead = true;
+    if(timer){ clearTimeout(timer); timer = null; }
+    var box = document.createElement("div");
+    box.className = "icon-fallback";
+    var t = String(name || domain || "?").trim();
+    box.textContent = t ? t.charAt(0).toUpperCase() : "?";
+    if(img.parentNode) img.parentNode.replaceChild(box, img);
+  }
+
+  function tryNext(){
+    if(dead) return;
+    if(timer){ clearTimeout(timer); timer = null; }
+    if(i >= FAVICON_SOURCES.length){ letterFallback(); return; }
+    img.src = FAVICON_SOURCES[i++](domain);
+    /* 3.5 秒还没拿到图就换下一个源，避免留白 */
+    timer = setTimeout(function(){ timer = null; tryNext(); }, 3500);
+  }
+
+  img.onerror = function(){ tryNext(); };
+  img.onload  = function(){
+    if(img.naturalWidth <= 1){ tryNext(); return; }
+    if(timer){ clearTimeout(timer); timer = null; }
+  };
+  tryNext();
+  return img;
+}
+
+/* ---------- 前台渲染 ---------- */
+function renderFront(){
+  gridEl.textContent = "";
+  var shown = 0;
+  links.forEach(function(item){
+    if(!item) return;
+    var href = normalizeUrl(item.url);
+    var domain = hostOf(href);
+    if(!href || !domain) return;
+
+    var a = document.createElement("a");
+    a.className = "item";
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.appendChild(buildIcon(domain, item.name));
+
+    var label = document.createElement("div");
+    label.className = "name";
+    label.textContent = item.name || domain;
+    a.appendChild(label);
+    gridEl.appendChild(a);
+    shown++;
+  });
+  return shown;
+}
+
+/* ---------- 后台列表 ---------- */
+function renderAdmin(){
+  listEl.textContent = "";
+  links.forEach(function(item, idx){
+    var row = document.createElement("div");
+    row.className = "link-row";
+
+    var span = document.createElement("span");
+    span.style.flex = "1";
+    span.textContent = (item && item.name) || "(no name)";
+    row.appendChild(span);
+
+    var edit = document.createElement("button");
+    edit.className = "btn-secondary";
+    edit.textContent = "Edit";
+    edit.onclick = function(){
+      nameEl.value = item.name || "";
+      urlEl.value  = item.url  || "";
+      saveEl.dataset.edit = idx;
+    };
+    row.appendChild(edit);
+
+    var del = document.createElement("button");
+    del.className = "btn-danger";
+    del.textContent = "Delete";
+    del.onclick = function(){
+      links.splice(idx, 1);
+      pushAndSave();
+    };
+    row.appendChild(del);
+
+    listEl.appendChild(row);
+  });
+}
+
+/* ---------- 保存 + 推送 ---------- */
+function saveLocal(){
+  storeSet(links);
+  var n = renderFront();
+  renderAdmin();
+  return n;
+}
+
+function pushAndSave(){
+  var n = saveLocal();
+  setStatus("pushing… (" + n + " sites)");
+  return fetch(NTFY + "/" + TOPIC, {
+    method: "POST",
+    body: JSON.stringify(links),
+    headers: {"Content-Type": "text/plain"}
+  }).then(function(r){
+    setStatus(r.ok ? "pushed ✓ · " + n + " sites" : "push failed " + r.status + " · kept locally");
+  }).catch(function(){
+    setStatus("push failed (offline) · " + n + " sites kept locally");
+  });
+}
+
+/* ---------- 远程同步 ---------- */
+function applyRemote(arr, tag){
+  if(Object.prototype.toString.call(arr) !== "[object Array]") return;
+  links = arr;
+  storeSet(links);
+  var n = renderFront();
+  renderAdmin();
+  setStatus(tag + " · " + n + " sites");
+}
+
+/* 打开页面时主动拉一次最新一条（新设备也能立刻拿到列表） */
+function pullOnce(){
+  return fetch(NTFY + "/" + TOPIC + "/json?poll=1&since=all", {cache:"no-store"})
+    .then(function(r){ return r.ok ? r.text() : ""; })
+    .then(function(txt){
+      if(!txt) return;
+      var last = null;
+      txt.split("\n").forEach(function(line){
+        line = line.trim();
+        if(!line) return;
+        try{
+          var m = JSON.parse(line);
+          if(m && m.event === "message" && typeof m.message === "string") last = m.message;
+        }catch(e){}
+      });
+      if(!last) return;
+      try{ applyRemote(JSON.parse(last), "synced from cloud"); }catch(e){}
+    })
+    .catch(function(){});
+}
+
+/* 实时订阅 */
+function subscribe(){
+  if(typeof EventSource === "undefined") return;
+  try{
+    var es = new EventSource(NTFY + "/" + TOPIC + "/sse");
+    es.onmessage = function(e){
+      try{
+        var m = JSON.parse(e.data);
+        if(m && m.event === "message" && typeof m.message === "string"){
+          applyRemote(JSON.parse(m.message), "synced from cloud");
+        }
+      }catch(err){}
+    };
+  }catch(e){}
+}
+
+/* ---------- 后台入口：支持 #admin-Baobao 和 /admin-Baobao 两种 ---------- */
+function isAdminRoute(){
+  if(location.hash === HASH) return true;
+  if(/\/admin-baobao\/?$/i.test(location.pathname)) return true;
+  return false;
+}
+function checkHash(){
+  if(isAdminRoute()) panelEl.classList.add("active");
+  else panelEl.classList.remove("active");
+}
+
+saveEl.onclick = function(){
+  var name = nameEl.value.trim();
+  var url  = urlEl.value.trim();
+  if(!name || !url){ setStatus("name and url are required"); return; }
+  url = normalizeUrl(url);
+  if(!hostOf(url)){ setStatus("invalid url"); return; }
+
+  if(saveEl.dataset.edit !== undefined && saveEl.dataset.edit !== ""){
+    links[Number(saveEl.dataset.edit)] = {name:name, url:url};
+    delete saveEl.dataset.edit;
+  }else{
+    links.push({name:name, url:url});
+  }
+  nameEl.value = "";
+  urlEl.value  = "";
+  pushAndSave();
+};
+
+clearEl.onclick = function(){
+  nameEl.value = "";
+  urlEl.value  = "";
+  delete saveEl.dataset.edit;
+};
+
+window.addEventListener("hashchange", checkHash);
+
+/* ---------- 启动：先渲染，再联网 ---------- */
+try{
+  checkHash();
+  var n0 = saveLocal();
+  setStatus(n0 + " sites loaded");
+}catch(err){
+  setStatus("render error: " + (err && err.message ? err.message : err));
+}
+
+try{
+  pullOnce();
+  subscribe();
+}catch(e){}
+
+})();
+</script>
+</body>
+</html>

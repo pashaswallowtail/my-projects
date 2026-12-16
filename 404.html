@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>404 · Page not found</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,sans-serif}
+body{background:#f3f4f6;padding:24px;min-height:100vh}
+.container{max-width:1100px;margin:0 auto}
+.card{
+  background:#fff;border-radius:20px;padding:36px 24px;
+  text-align:center;margin-bottom:24px;
+  box-shadow:0 8px 20px rgba(0,0,0,.06);
+}
+.code{font-size:76px;font-weight:800;letter-spacing:2px;color:#2563eb;line-height:1}
+.title{font-size:18px;color:#222;margin:14px 0 6px}
+.desc{font-size:14px;color:#666;line-height:1.7;word-break:break-all}
+.back{
+  display:inline-block;margin-top:22px;padding:11px 22px;
+  background:#2563eb;color:#fff;border-radius:12px;
+  text-decoration:none;font-size:14px;
+}
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(130px,1fr));
+  gap:18px;
+}
+.item{
+  background:#fff;border-radius:16px;padding:16px;text-align:center;
+  text-decoration:none;color:#222;
+  transition:transform .2s ease,box-shadow .2s ease;
+}
+.item:hover{transform:translateY(-4px);box-shadow:0 8px 20px rgba(0,0,0,.12)}
+.icon{
+  width:72px;height:72px;object-fit:contain;
+  margin:0 auto 10px;display:block;
+}
+.icon-fallback{
+  width:72px;height:72px;line-height:72px;margin:0 auto 10px;
+  border-radius:16px;background:#e8eefc;color:#2563eb;
+  font-size:34px;font-weight:700;text-align:center;
+}
+.name{font-size:14px}
+</style>
+</head>
+<body>
+
+<script>
+/* ===== 后台路由兜底：访问 /admin-Baobao 时，静态站没有这个目录，会落到 404 ===== */
+(function(){
+  var p = location.pathname;
+  if(/\/admin-baobao\/?$/i.test(p)){
+    location.replace("/#admin-Baobao");
+  }
+})();
+</script>
+
+<div class="container">
+  <div class="card">
+    <div class="code">404</div>
+    <div class="title">This page doesn't exist</div>
+    <div class="desc" id="path"></div>
+    <a class="back" href="/">← Back to links</a>
+  </div>
+
+  <div class="grid" id="linkGrid"></div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+var STORE = "faviconGridLinks";
+var DEFAULT_LINKS = [
+  {name:"GitHub",url:"https://github.com"},
+  {name:"CodePen",url:"https://codepen.io"},
+  {name:"Instagram",url:"https://instagram.com"},
+  {name:"Pinterest",url:"https://pinterest.com"},
+  {name:"Tumblr",url:"https://tumblr.com"}
+];
+
+var gridEl = document.getElementById("linkGrid");
+var pathEl = document.getElementById("path");
+
+try{
+  pathEl.textContent = decodeURIComponent(location.pathname);
+}catch(e){
+  pathEl.textContent = location.pathname;
+}
+
+function normalizeUrl(u){
+  u = String(u == null ? "" : u).trim();
+  if(!u) return "";
+  if(!/^[a-z][a-z0-9+.\-]*:\/\//i.test(u)) u = "https://" + u.replace(/^\/+/, "");
+  return u;
+}
+function hostOf(u){
+  try{ return new URL(u).hostname; }catch(e){ return ""; }
+}
+
+var FAVICON_SOURCES = [
+  function(d){ return "https://" + d + "/apple-touch-icon.png"; },
+  function(d){ return "https://favicon.im/" + d + "?larger=true"; },
+  function(d){ return "https://api.iowen.cn/favicon/" + d + ".png"; },
+  function(d){ return "https://www.google.com/s2/favicons?domain=" + encodeURIComponent(d) + "&sz=128"; },
+  function(d){ return "https://" + d + "/favicon.ico"; }
+];
+
+function buildIcon(domain, name){
+  var img = document.createElement("img");
+  img.className = "icon";
+  img.alt = name || domain;
+  img.decoding = "async";
+  img.referrerPolicy = "no-referrer";
+
+  var i = 0, dead = false, timer = null;
+
+  function letterFallback(){
+    if(dead) return;
+    dead = true;
+    if(timer){ clearTimeout(timer); timer = null; }
+    var box = document.createElement("div");
+    box.className = "icon-fallback";
+    var t = String(name || domain || "?").trim();
+    box.textContent = t ? t.charAt(0).toUpperCase() : "?";
+    if(img.parentNode) img.parentNode.replaceChild(box, img);
+  }
+
+  function tryNext(){
+    if(dead) return;
+    if(timer){ clearTimeout(timer); timer = null; }
+    if(i >= FAVICON_SOURCES.length){ letterFallback(); return; }
+    img.src = FAVICON_SOURCES[i++](domain);
+    timer = setTimeout(function(){ timer = null; tryNext(); }, 3500);
+  }
+
+  img.onerror = function(){ tryNext(); };
+  img.onload = function(){
+    if(img.naturalWidth <= 1){ tryNext(); return; }
+    if(timer){ clearTimeout(timer); timer = null; }
+  };
+  tryNext();
+  return img;
+}
+
+var links = null;
+try{
+  var raw = localStorage.getItem(STORE);
+  var d = raw ? JSON.parse(raw) : null;
+  if(Object.prototype.toString.call(d) === "[object Array]") links = d;
+}catch(e){}
+if(!links || !links.length) links = DEFAULT_LINKS.slice();
+
+try{
+  links.forEach(function(item){
+    if(!item) return;
+    var href = normalizeUrl(item.url);
+    var domain = hostOf(href);
+    if(!href || !domain) return;
+
+    var a = document.createElement("a");
+    a.className = "item";
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.appendChild(buildIcon(domain, item.name));
+
+    var label = document.createElement("div");
+    label.className = "name";
+    label.textContent = item.name || domain;
+    a.appendChild(label);
+    gridEl.appendChild(a);
+  });
+}catch(e){}
+
+})();
+</script>
+</body>
+</html>
